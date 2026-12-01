@@ -35,7 +35,7 @@ def _needs_async(backend: str) -> bool:
     而非在此处硬编码后端名称集合。auto 模式会先解析出实际后端再查询。
 
     Args:
-        backend: 后端名称（mineru / textin / local / auto）
+        backend: 后端名称（mineru / textin / local / mineru_local / auto）
 
     Returns:
         True 表示该后端需要异步执行（云端含 HTTP 上传 + 轮询）
@@ -105,7 +105,7 @@ async def parse_document(
 ) -> ParseDocumentResponse:
     """解析上传的文档，返回结构化的解析结果。
 
-    当 backend 显式设为 "mineru" 或 "textin" 时，解析在后台异步执行，
+    当 backend 显式设为 "mineru"、"textin" 或 "mineru_local" 时，解析在后台异步执行，
     立即返回 task_id；客户端可通过 GET /task/{task_id} 轮询结果。
     """
     try:
@@ -188,7 +188,7 @@ async def extract_text(
 ) -> ExtractTextResponse:
     """提取文档的纯文本内容。
 
-    当 backend 显式设为 "mineru" 或 "textin" 时，提取在后台异步执行。
+    当 backend 显式设为 "mineru"、"textin" 或 "mineru_local" 时，提取在后台异步执行。
     """
     try:
         saved_name, file_path = await sync_to_async(_save_upload)(file)

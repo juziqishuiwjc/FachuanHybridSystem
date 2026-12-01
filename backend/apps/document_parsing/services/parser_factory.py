@@ -25,6 +25,7 @@ class ParserFactory:
         "mineru": "apps.document_parsing.services.backends.mineru_backend.MineruBackend",
         "textin": "apps.document_parsing.services.backends.textin_backend.TextinBackend",
         "local": "apps.document_parsing.services.backends.local_backend.LocalBackend",
+        "mineru_local": "apps.document_parsing.services.backends.mineru_local_backend.MineruLocalBackend",
     }
 
     @staticmethod
@@ -39,6 +40,7 @@ class ParserFactory:
                 - "mineru": MinerU API（云端）
                 - "textin": TextinParse API（云端，xparse-client SDK）
                 - "local": 本地 PyMuPDF + OCR
+                - "mineru_local": 自托管 MinerU 服务（mineru-kit api-server，MinerU V1 协议）
                 - "auto": 根据 SystemConfig 自动选择
             **kwargs: 传递给后端的参数（如 timeout）
 

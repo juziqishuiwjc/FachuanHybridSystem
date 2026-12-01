@@ -24,8 +24,15 @@ def get_document_parsing_configs() -> list[dict[str, Any]]:
         {
             "key": "DOCUMENT_PARSING_BACKEND",
             "category": "document_parsing",
-            "description": "文档解析后端（mineru=MinerU云API, textin=TextinParse云API, local=本地PyMuPDF+OCR）",
+            "description": "文档解析后端（mineru=MinerU云API, textin=TextinParse云API, local=本地PyMuPDF+OCR, mineru_local=自托管MinerU服务）",
             "value": "mineru",
+            "is_secret": False,
+        },
+        {
+            "key": "MINERU_LOCAL_API_URL",
+            "category": "document_parsing",
+            "description": "自托管 MinerU 服务地址（mineru-kit api-server，MinerU V1 协议）。容器内默认经 host.docker.internal 访问宿主机",
+            "value": "http://host.docker.internal:8765",
             "is_secret": False,
         },
         {
