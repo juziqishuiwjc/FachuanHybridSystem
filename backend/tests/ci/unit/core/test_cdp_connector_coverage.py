@@ -197,14 +197,52 @@ class TestConnectCdpBrowser:
             patch("playwright.async_api.async_playwright", mock_pw_fn),
             patch(
                 f"{CHROME_PROCESS_MOD}.is_cdp_ready",
-                side_effect=lambda port: port == 9333,
+                side_effect=lambda port, host="127.0.0.1": port == 9333,
             ) as mock_ready,
             patch(f"{CHROME_PROCESS_MOD}.launch_chrome"),
         ):
             async with connect_cdp_browser(profile):
                 pass
 
-        mock_ready.assert_called_with(9333)
+        mock_ready.assert_called_with(9333, "127.0.0.1")
+
+    @pytest.mark.asyncio
+    async def test_remote_cdp_not_ready_raises_without_launching(self) -> None:
+        """远程 CDP（容器 → 宿主 Chrome）不可达时应直接报错，不在本地拉起 Chrome。"""
+        from apps.core.services.browser.cdp_connector import connect_cdp_browser
+
+        mock_pw_fn, _, _ = _mock_playwright_module()
+        profile = _make_profile(cdp_url="http://192.168.10.14:9223")
+
+        with (
+            patch("playwright.async_api.async_playwright", mock_pw_fn),
+            patch(f"{CHROME_PROCESS_MOD}.is_cdp_ready", return_value=False),
+            patch(f"{CHROME_PROCESS_MOD}.launch_chrome") as mock_launch,
+        ):
+            with pytest.raises(RuntimeError, match="远程主机"):
+                async with connect_cdp_browser(profile):
+                    pass
+
+        mock_launch.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_remote_cdp_ready_connects(self) -> None:
+        """远程 CDP 可达时应直接连接，不再启动本地 Chrome。"""
+        from apps.core.services.browser.cdp_connector import connect_cdp_browser
+
+        mock_pw_fn, _, _ = _mock_playwright_module()
+        profile = _make_profile(cdp_url="http://192.168.10.14:9223")
+
+        with (
+            patch("playwright.async_api.async_playwright", mock_pw_fn),
+            patch(f"{CHROME_PROCESS_MOD}.is_cdp_ready", return_value=True) as mock_ready,
+            patch(f"{CHROME_PROCESS_MOD}.launch_chrome") as mock_launch,
+        ):
+            async with connect_cdp_browser(profile):
+                pass
+
+        mock_ready.assert_called_once_with(9223, "192.168.10.14")
+        mock_launch.assert_not_called()
 
 
 class TestConnectCdpPage:

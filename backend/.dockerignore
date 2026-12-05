@@ -20,5 +20,9 @@ logs/
 media/
 staticfiles/
 
+# 本地 OCR 服务运行时缓存（不随镜像分发）
+blobs/
+.mineru-service.lock
+
 apiSystem/db.sqlite3
 .env

@@ -75,9 +75,10 @@ def generate_archive_folder(contract: Contract) -> dict[str, Any]:  # pragma: no
         provider = None
         cloud_archive_path = ""
         temp_dir = None
-        folder_path = Path(binding.folder_path)
+        resolved_path = getattr(binding, "resolved_folder_path", None) or binding.folder_path
+        folder_path = Path(resolved_path)
         if not folder_path.exists():
-            return {"success": False, "error": f"绑定文件夹不存在: {binding.folder_path}"}
+            return {"success": False, "error": f"绑定文件夹不存在: {resolved_path}"}
         archive_dir = folder_path / ARCHIVE_FOLDER_NAME
         archive_dir.mkdir(parents=True, exist_ok=True)
         local_work_dir = folder_path

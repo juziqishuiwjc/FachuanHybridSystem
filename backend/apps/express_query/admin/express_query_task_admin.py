@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import logging
-import re
 from pathlib import Path
-from typing import Any, Final
+from typing import Any
 
 from django.contrib import admin, messages
 from django.db.models import QuerySet
@@ -14,13 +13,13 @@ from django.utils.html import format_html
 from django.utils.safestring import SafeData
 
 from apps.core.tasking import submit_task
-from apps.express_query.models import ExpressCarrierType, ExpressQueryTask, ExpressQueryTaskStatus, ExpressQueryTool
+from apps.express_query.models import ExpressQueryTask, ExpressQueryTaskStatus, ExpressQueryTool
+from apps.express_query.services.tracking_number import (
+    normalize_tracking_number,
+    validate_tracking_number,
+)
 
 logger = logging.getLogger("apps.express_query")
-
-# 运单号正则（与 TrackingExtractionService 保持一致）
-_SF_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?<![A-Z0-9])SF\d{10,20}(?![A-Z0-9])", re.IGNORECASE)
-_EMS_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?<!\d)\d{13}(?!\d)")
 
 
 @admin.register(ExpressQueryTool)
@@ -45,10 +44,14 @@ class ExpressQueryToolAdmin(admin.ModelAdmin):  # pragma: no cover
     def has_add_permission(self, request: HttpRequest) -> bool:  # pragma: no cover
         return False
 
-    def has_change_permission(self, request: HttpRequest, obj: ExpressQueryTool | None = None) -> bool:  # pragma: no cover
+    def has_change_permission(
+        self, request: HttpRequest, obj: ExpressQueryTool | None = None
+    ) -> bool:  # pragma: no cover
         return False
 
-    def has_delete_permission(self, request: HttpRequest, obj: ExpressQueryTool | None = None) -> bool:  # pragma: no cover
+    def has_delete_permission(
+        self, request: HttpRequest, obj: ExpressQueryTool | None = None
+    ) -> bool:  # pragma: no cover
         return False
 
     def get_model_perms(self, request: HttpRequest) -> dict[str, bool]:  # pragma: no cover
@@ -80,26 +83,13 @@ class ExpressQueryToolAdmin(admin.ModelAdmin):  # pragma: no cover
         tracking_number: str,
     ) -> HttpResponseRedirect:
         """处理手动输入运单号"""
-        # 校验承运商
-        if carrier_type not in {ExpressCarrierType.SF, ExpressCarrierType.EMS}:
-            self.message_user(request, "不支持的承运商，仅允许顺丰(SF)和EMS(EMS)。", level=messages.ERROR)
-            return HttpResponseRedirect(request.path)
+        tracking_number = normalize_tracking_number(tracking_number)
+        carrier_type = carrier_type.strip().lower()
 
-        # 校验运单号格式
-        if carrier_type == ExpressCarrierType.SF and not _SF_PATTERN.match(tracking_number):
-            self.message_user(
-                request,
-                "顺丰单号格式错误：应为 SF 开头 + 10~20 位数字（如 SF1569188465678）。",
-                level=messages.ERROR,
-            )
-            return HttpResponseRedirect(request.path)
-
-        if carrier_type == ExpressCarrierType.EMS and not _EMS_PATTERN.match(tracking_number):
-            self.message_user(
-                request,
-                "EMS 单号格式错误：应为 13 位纯数字（如 1313351023914）。",
-                level=messages.ERROR,
-            )
+        # 校验承运商与运单号格式（与 REST API 共用同一套规则）
+        error = validate_tracking_number(carrier_type, tracking_number)
+        if error:
+            self.message_user(request, error, level=messages.ERROR)
             return HttpResponseRedirect(request.path)
 
         # 创建任务（无上传文件）
@@ -214,10 +204,14 @@ class ExpressQueryTaskAdmin(admin.ModelAdmin):  # pragma: no cover
     def has_add_permission(self, request: HttpRequest) -> bool:  # pragma: no cover
         return False
 
-    def has_change_permission(self, request: HttpRequest, obj: ExpressQueryTask | None = None) -> bool:  # pragma: no cover
+    def has_change_permission(
+        self, request: HttpRequest, obj: ExpressQueryTask | None = None
+    ) -> bool:  # pragma: no cover
         return False
 
-    def has_delete_permission(self, request: HttpRequest, obj: ExpressQueryTask | None = None) -> bool:  # pragma: no cover
+    def has_delete_permission(
+        self, request: HttpRequest, obj: ExpressQueryTask | None = None
+    ) -> bool:  # pragma: no cover
         return True
 
     def get_actions(self, request: HttpRequest) -> dict[str, Any]:  # pragma: no cover

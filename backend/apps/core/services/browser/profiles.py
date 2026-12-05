@@ -72,7 +72,7 @@ class BrowserProfile:  # pragma: no cover
             proxy=_env("proxy"),
             launch_args=_env("launch_args", "").split(",") if _env("launch_args") else [],
             anti_detection=_env_bool("anti_detection", True),
-            cdp_url=_env("cdp_url"),
+            cdp_url=_env("cdp_url") or None,
             user_data_dir=_env("user_data_dir"),
             remote_url=_env("remote_url"),
             timeout=_env_int("timeout", 30000),

@@ -414,35 +414,40 @@ class TestEmsTryAgreementCheckbox:
 
     @pytest.mark.asyncio
     async def test_xpath_count_zero_falls_through(self):
+        """XPath 全落空且 JS 兜底未命中时返回 False。"""
         page = _make_page()
-        loc = _make_locator(count=0)
-        text_loc = _make_locator(count=1)
-        call_idx = 0
+        page.locator = MagicMock(return_value=_make_locator(count=0))
+        page.get_by_text = MagicMock(return_value=_make_locator(count=0))
+        page.evaluate = AsyncMock(return_value={"ok": False})
 
-        def factory(sel):
-            nonlocal call_idx
-            call_idx += 1
-            if call_idx <= 2:
-                return loc
-            return text_loc
+        from apps.express_query.services.browser_query.ems_auth_handler import _ems_try_agreement_checkbox
+        result = await _ems_try_agreement_checkbox(page)
+        assert result is False
 
-        page.locator = MagicMock(side_effect=factory)
-        page.get_by_text = MagicMock(return_value=text_loc)
+    @pytest.mark.asyncio
+    async def test_element_plus_strategy_success(self):
+        """Element Plus 结构：点中未勾选 label 且复查已勾选 → 成功。"""
+        page = _make_page()
+        page.locator = MagicMock(return_value=_make_locator(count=0))
+        # 第一次 evaluate: 点中 Element Plus 方框；第二次 evaluate: 复查已无未勾选（返回 False）
+        page.evaluate = AsyncMock(side_effect=[{"ok": True, "text": "同意"}, False])
 
         from apps.express_query.services.browser_query.ems_auth_handler import _ems_try_agreement_checkbox
         result = await _ems_try_agreement_checkbox(page)
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_text_strategy_success(self):
+    async def test_text_strategy_removed(self):
+        """文案不再作为独立策略：文案在、但没有任何可点方框时应返回 False。"""
         page = _make_page()
         page.locator = MagicMock(return_value=_make_locator(count=0))
         text_loc = _make_locator(count=1)
         page.get_by_text = MagicMock(return_value=text_loc)
+        page.evaluate = AsyncMock(return_value={"ok": False})
 
         from apps.express_query.services.browser_query.ems_auth_handler import _ems_try_agreement_checkbox
         result = await _ems_try_agreement_checkbox(page)
-        assert result is True
+        assert result is False
 
     @pytest.mark.asyncio
     async def test_js_strategy_success(self):
@@ -468,22 +473,13 @@ class TestEmsTryAgreementCheckbox:
 
     @pytest.mark.asyncio
     async def test_xpath_click_exception(self):
+        """XPath 点击抛错时不中断，继续走 JS 兜底。"""
         page = _make_page()
         loc = _make_locator(count=1)
         loc.first.click = AsyncMock(side_effect=RuntimeError("click err"))
         loc.nth.return_value = loc.first
-        text_loc = _make_locator(count=1)
-        call_idx = 0
-
-        def factory(sel):
-            nonlocal call_idx
-            call_idx += 1
-            if call_idx <= 2:
-                return loc
-            return text_loc
-
-        page.locator = MagicMock(side_effect=factory)
-        page.get_by_text = MagicMock(return_value=text_loc)
+        page.locator = MagicMock(return_value=loc)
+        page.evaluate = AsyncMock(return_value={"ok": True})
 
         from apps.express_query.services.browser_query.ems_auth_handler import _ems_try_agreement_checkbox
         result = await _ems_try_agreement_checkbox(page)
@@ -491,17 +487,15 @@ class TestEmsTryAgreementCheckbox:
 
     @pytest.mark.asyncio
     async def test_text_click_exception(self):
+        """JS 兜底抛错时被吞掉，返回 False 而不是崩溃。"""
         page = _make_page()
         page.locator = MagicMock(return_value=_make_locator(count=0))
-        text_loc = _make_locator(count=1)
-        text_loc.first.click = AsyncMock(side_effect=RuntimeError("err"))
-        text_loc.nth.return_value = text_loc.first
-        page.get_by_text = MagicMock(return_value=text_loc)
-        page.evaluate = AsyncMock(return_value={"ok": True})
+        page.get_by_text = MagicMock(return_value=_make_locator(count=1))
+        page.evaluate = AsyncMock(side_effect=RuntimeError("js err"))
 
         from apps.express_query.services.browser_query.ems_auth_handler import _ems_try_agreement_checkbox
         result = await _ems_try_agreement_checkbox(page)
-        assert result is True
+        assert result is False
 
     @pytest.mark.asyncio
     async def test_js_exception(self):

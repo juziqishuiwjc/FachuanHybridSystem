@@ -122,6 +122,14 @@ _OTHER_TOOLS_APPS = [
     {"app_label": "pdf_splitting", "name": _("PDF 拆解"), "url": "/admin/pdf_splitting/"},
     {"app_label": "story_viz", "name": _("故事可视化"), "url": "/admin/story_viz/"},
     {"app_label": "documents", "name": _("文书生成"), "url": "/admin/documents/"},
+    {
+        "app_label": "documents_litigation_generate",
+        "name": _("起诉状生成"),
+        "url": "/admin/documents/litigation-generate/",
+        "children": [
+            {"name": _("新建起诉状"), "url": "/admin/documents/litigation-generate/"},
+        ],
+    },
     {"app_label": "chat_records", "name": _("聊天记录"), "url": "/admin/chat_records/"},
     {"app_label": "enterprise_data", "name": _("企业数据工作台"), "url": "/admin/enterprise_data/"},
     {"app_label": "invoice_recognition", "name": _("发票识别"), "url": "/admin/invoice_recognition/"},
@@ -174,6 +182,7 @@ _DEFAULT_FAV_URLS = [
     "/admin/automation/courtsms/",
     "/admin/doc_convert/docconverttool/",
     "/admin/document_parsing/documentparsingtool/",
+    "/admin/documents/litigation-generate/",
 ]
 
 # "办案"聚合页应用列表
@@ -441,6 +450,13 @@ def reminders_calendar_redirect(_: HttpRequest) -> HttpResponseRedirect:
     return HttpResponseRedirect(reverse("admin:reminders_reminder_calendar"))
 
 
+def litigation_generate_redirect(request: HttpRequest) -> HttpResponse:
+    """起诉状生成工作台入口（开源版可用，不依赖私有 plugins）。"""
+    from apps.documents.admin.litigation_generate_view import litigation_generate_view
+
+    return litigation_generate_view(request)
+
+
 def tool_favorite_toggle_view(request: HttpRequest) -> HttpResponse:
     """切换工具收藏状态（POST only）。"""
     from apps.core.models import ToolFavorite
@@ -501,6 +517,11 @@ def _get_urls_with_calculator() -> list[URLResolver | URLPattern]:
             "reminders/calendar/",
             admin.site.admin_view(reminders_calendar_redirect),
             name="reminders_calendar_entry",
+        ),
+        path(
+            "documents/litigation-generate/",
+            admin.site.admin_view(litigation_generate_redirect),
+            name="documents_litigation_generate",
         ),
         path(
             "automation/tool-favorite/toggle/",

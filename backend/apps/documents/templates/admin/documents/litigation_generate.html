@@ -1,0 +1,157 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block title %}起诉状生成{% endblock %}
+
+{% block breadcrumbs %}
+<ol class="breadcrumbs">
+    <li><a href="{% url 'admin:index' %}">首页</a></li>
+    <li><a href="{% url 'admin:app_list' app_label='documents' %}">文书生成</a></li>
+    <li aria-current="page">起诉状生成</li>
+</ol>
+{% endblock %}
+
+{% block extrahead %}
+{{ block.super }}
+<style>
+    #content > h1 { display: none; }
+    .lg { max-width: 980px; margin: 0 auto; padding: 8px 0 40px; }
+    .lg__hint {
+        background: var(--fc-bg-muted-light, #f6f7f9);
+        border-left: 3px solid var(--fc-admin-blue, #417690);
+        padding: 10px 14px;
+        font-size: 13px;
+        line-height: 1.7;
+        color: var(--fc-text, #333);
+        margin-bottom: 18px;
+        border-radius: 4px;
+    }
+    .lg__card {
+        background: var(--fc-bg-card, #fff);
+        border: 1px solid var(--fc-border, #e5e5e5);
+        border-radius: 8px;
+        padding: 18px 20px;
+        margin-bottom: 16px;
+    }
+    .lg__label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--fc-text-heading, #222); }
+    .lg__row { display: flex; gap: 14px; flex-wrap: wrap; }
+    .lg__row > div { flex: 1 1 220px; }
+    .lg input[type="text"], .lg select, .lg textarea {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 8px 10px;
+        border: 1px solid var(--fc-border, #ccc);
+        border-radius: 6px;
+        font-size: 14px;
+        font-family: inherit;
+    }
+    .lg textarea { line-height: 1.7; resize: vertical; }
+    .lg__meta { font-size: 13px; color: #666; margin-top: 8px; }
+    .lg__meta b { color: #333; font-weight: 600; }
+    .lg__submit {
+        display: inline-block;
+        margin-top: 4px;
+        padding: 10px 22px;
+        background: var(--fc-admin-blue, #417690);
+        color: #fff;
+        border: none;
+        border-radius: 6px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .lg__submit:hover { opacity: .9; }
+    .lg__submit[disabled] { opacity: .5; cursor: wait; }
+    .lg__warn { color: #b45309; font-size: 12px; margin-top: 6px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="lg">
+    <div class="lg__hint">
+        选案件 → 核对/修改<b>诉讼请求</b>与<b>事实与理由</b> → 生成并下载 docx。<br>
+        <b>默认不调用 AI</b>，你填什么就排什么，可随时用于立案；勾选「用 AI 润色」才会调用 LLM（10～60 秒，需额度）。<br>
+        <b>当事人身份证号、住址、电话、审理机构、签名盖章</b>取自案件库，不在此处填写；
+        若下载后发现这些为空，先去「案件管理 → 当事人 / 主管机关」补齐再生成。
+    </div>
+
+    <div class="lg__card">
+        <form method="get" action=".">
+            <label class="lg__label" for="id_case_select">案件</label>
+            <select id="id_case_select" name="case_id" onchange="this.form.submit()">
+                {% if not case_id %}<option value="">— 请选择 —</option>{% endif %}
+                {% for c in cases %}
+                <option value="{{ c.id }}" {% if c.id == case_id %}selected{% endif %}>
+                    #{{ c.id }} {{ c.name }}{% if c.cause_of_action %}（{{ c.cause_of_action }}）{% endif %}
+                </option>
+                {% endfor %}
+            </select>
+            <noscript><button type="submit" class="lg__submit">载入</button></noscript>
+            {% if case_meta %}
+            <div class="lg__meta">
+                审理机构：<b>{{ case_meta.court|default:"（未登记，模板此处置空）" }}</b>
+                ｜ 原告：<b>{{ case_meta.plaintiff|default:"（未登记）" }}</b>
+                ｜ 被告：<b>{{ case_meta.defendant|default:"（未登记）" }}</b>
+            </div>
+            {% endif %}
+        </form>
+    </div>
+
+    {% if case_id %}
+    <form method="post" action="." class="lg__card" id="lg-form">
+        {% csrf_token %}
+        <input type="hidden" name="case_id" value="{{ case_id }}">
+
+        <div class="lg__row">
+            <div>
+                <label class="lg__label" for="id_cause">案由</label>
+                <input type="text" id="id_cause" name="cause_of_action" value="{{ form_values.cause_of_action }}" placeholder="如：民间借贷纠纷">
+            </div>
+            <div>
+                <label class="lg__label" for="id_plaintiff">原告</label>
+                <input type="text" id="id_plaintiff" name="plaintiff" value="{{ form_values.plaintiff }}" placeholder="原告姓名">
+            </div>
+            <div>
+                <label class="lg__label" for="id_defendant">被告</label>
+                <input type="text" id="id_defendant" name="defendant" value="{{ form_values.defendant }}" placeholder="被告姓名">
+            </div>
+        </div>
+
+        <div style="margin-top:14px">
+            <label class="lg__label" for="id_request">诉讼请求</label>
+            <textarea id="id_request" name="litigation_request" rows="6" placeholder="逐项列明，如：一、判令被告偿还借款本金…；二、判令被告承担本案诉讼费用。">{{ form_values.litigation_request }}</textarea>
+        </div>
+
+        <div style="margin-top:14px">
+            <label class="lg__label" for="id_facts">事实与理由</label>
+            <textarea id="id_facts" name="facts_and_reasons" rows="14" placeholder="按时间顺序写明：法律关系如何形成、款项/行为经过、金额、已履行部分、催告经过。">{{ form_values.facts_and_reasons }}</textarea>
+            <div class="lg__warn">生成的是正式文书，请核对金额、日期、当事人姓名后再用于立案。</div>
+        </div>
+
+        <div style="margin-top:16px">
+            <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.6">
+                <input type="checkbox" name="use_llm" id="id_use_llm" style="margin-top:3px">
+                <span>
+                    <b>用 AI 润色</b>诉讼请求与事实理由（需要 LLM 额度，约 10～60 秒）<br>
+                    不勾选＝<b>按你填写的原文照排</b>，不改一个字，也不调用任何模型。
+                </span>
+            </label>
+        </div>
+
+        <button type="submit" class="lg__submit" id="lg-submit" style="margin-top:16px">生成并下载起诉状</button>
+    </form>
+    {% endif %}
+</div>
+
+<script>
+    (function () {
+        var form = document.getElementById('lg-form');
+        if (!form) return;
+        form.addEventListener('submit', function () {
+            var btn = document.getElementById('lg-submit');
+            btn.disabled = true;
+            btn.textContent = '正在生成，请稍候…';
+        });
+    })();
+</script>
+{% endblock %}

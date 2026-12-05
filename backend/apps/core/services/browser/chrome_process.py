@@ -39,11 +39,16 @@ def _detect_chrome_path() -> str:  # pragma: no cover
     return r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 
 
-def is_cdp_ready(port: int = _DEFAULT_CDP_PORT) -> bool:  # pragma: no cover
-    """检查 CDP 端点是否可用。"""
+def is_cdp_ready(port: int = _DEFAULT_CDP_PORT, host: str = "127.0.0.1") -> bool:
+    """检查 CDP 端点是否可用。
+
+    Args:
+        port: CDP 调试端口
+        host: CDP 端点主机名/IP。容器内访问宿主机 Chrome 时传宿主机地址。
+    """
     try:
         with httpx.Client(transport=httpx.HTTPTransport(http2=False)) as client:
-            resp = client.get(f"http://127.0.0.1:{port}/json/version", timeout=2)
+            resp = client.get(f"http://{host}:{port}/json/version", timeout=2)
             return resp.status_code == 200
     except Exception:
         return False

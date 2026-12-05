@@ -17,6 +17,19 @@ EMS_HOME_URL: Final[str] = "https://www.11183.com.cn/"
 EMS_QUERY_URL: Final[str] = "https://www.11183.com.cn/?to=%2Fquery_express_delivery"
 
 
+async def _goto(page: Page, url: str) -> None:  # pragma: no cover
+    """导航并容忍瞬时 ERR_ABORTED（站点 JS 重定向会打断首次导航）。"""
+    for attempt in range(2):
+        try:
+            await page.goto(url, wait_until="domcontentloaded")
+            return
+        except Exception as exc:
+            if attempt == 1:
+                raise
+            logger.warning("goto %s 失败（%s），重试一次", url, str(exc)[:80])
+            await asyncio.sleep(1.5)
+
+
 async def query_ems(page: Page, tracking_number: str) -> None:  # pragma: no cover
     """
     EMS 查询主流程：
@@ -31,7 +44,7 @@ async def query_ems(page: Page, tracking_number: str) -> None:  # pragma: no cov
     _clean_query_url: str = "https://www.11183.com.cn/query_express_delivery"
 
     # ===== 阶段1: 进入页面（?to= 触发登录弹窗）=====
-    await page.goto(EMS_QUERY_URL, wait_until="domcontentloaded")
+    await _goto(page, EMS_QUERY_URL)
     try:
         await page.wait_for_load_state("networkidle", timeout=8000)
     except Exception:
@@ -55,7 +68,10 @@ async def query_ems(page: Page, tracking_number: str) -> None:  # pragma: no cov
             logger.warning("Failed to click login button")
 
     # ===== 阶段3: 判断是否已登录，否则处理协议 + 等待扫码 =====
-    if not await is_ems_dialog_visible(page):
+    # 未登录也能查询（只显示最近几条轨迹），所以登录超时不阻断流程，
+    # 继续走匿名查询 + 人工点字验证码。
+    needs_login = await is_ems_dialog_visible(page)
+    if not needs_login:
         body_text = ""
         try:
             body_text = (await page.locator("body").text_content()) or ""
@@ -65,21 +81,35 @@ async def query_ems(page: Page, tracking_number: str) -> None:  # pragma: no cov
         if any(kw in body_text for kw in _logged_in_keywords):
             logger.info("EMS user already logged in, skipping login flow")
         else:
-            logger.info("Starting EMS agreement handling + login wait...")
-            await ems_handle_agreement_and_wait(context, page, timeout_seconds=300)
-    else:
-        logger.info("Starting EMS agreement handling + login wait...")
-        await ems_handle_agreement_and_wait(context, page, timeout_seconds=300)
+            needs_login = True
 
-    # ===== 阶段4: 导航到干净查询页（不含 ?to=）再操作 =====
+    if needs_login:
+        logger.info("Starting EMS agreement handling + login wait...")
+        try:
+            # 扫码 + 手动勾选协议都是人工步骤，留足 10 分钟
+            logged_in = await ems_handle_agreement_and_wait(context, page, timeout_seconds=600)
+        except TimeoutError:
+            logged_in = False
+            logger.warning("EMS 登录未完成，改走首页查询框（未登录也能查，轨迹条数可能不全）")
+    else:
+        logged_in = True
+
+    # ===== 阶段4: 选入口 =====
+    # 已登录 → 用查询页（完整轨迹）；未登录 → 用首页查询框（query 页会强制登录）
+    if logged_in:
+        target_url = _clean_query_url
+        logger.info("Navigating to clean query page: %s", target_url)
+    else:
+        target_url = EMS_HOME_URL
+        logger.info("Navigating to homepage query widget: %s", target_url)
+
     current_url_lower = page.url.lower()
     if (
-        "personal_center" in current_url_lower
-        or "query_express_delivery" not in current_url_lower
+        target_url not in page.url
+        or "personal_center" in current_url_lower
         or "?to=" in page.url
     ):
-        logger.info("Navigating to clean query page: %s", _clean_query_url)
-        await page.goto(_clean_query_url, wait_until="domcontentloaded")
+        await _goto(page, target_url)
         try:
             await page.wait_for_load_state("networkidle", timeout=8000)
         except Exception:
@@ -99,18 +129,74 @@ async def query_ems(page: Page, tracking_number: str) -> None:  # pragma: no cov
         tracking_number,
     )
 
+    # EMS 首页的查询按钮是 <span class="search-btn">，不是 <button>，
+    # 只用 button:has-text('查询') 会匹配不到导致查询不触发。
     if not await click_first(
         page,
         [
+            "span.search-btn",
+            "a.search-btn",
+            "div.search-btn",
+            ".search-btn",
             "button:has-text('搜索')",
             "button:has-text('查询')",
             "button:has-text('查件')",
+            "span:has-text('查询')",
         ],
     ):
         await page.keyboard.press("Enter")
     await asyncio.sleep(3)
 
+    # 点字验证码需要人工在可见浏览器窗口里点选，脚本在此等待
+    await wait_for_security_verification(page)
+
     await _open_ems_waybill_detail(page, tracking_number)
+
+
+async def _is_security_verification_visible(page: Page) -> bool:  # pragma: no cover
+    """检测 EMS「安全验证」弹窗是否还在显示。"""
+    for selector in (
+        ".el-dialog:has-text('安全验证')",
+        "text=安全验证",
+        "text=请依次点击",
+    ):
+        try:
+            locator = page.locator(selector)
+            if await locator.count() > 0 and await locator.first.is_visible():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+async def wait_for_security_verification(  # pragma: no cover
+    page: Page,
+    timeout_seconds: int = 240,
+) -> bool:
+    """等待用户人工完成 EMS 点字验证码。
+
+    验证码只能在真实浏览器窗口里人工点选，脚本只负责等待其消失。
+    已在登录状态或本就没有验证码时立即返回。
+    """
+    if not await _is_security_verification_visible(page):
+        return False
+
+    logger.warning(
+        "检测到 EMS 安全验证（点字验证码），请在浏览器窗口中按提示依次点击图中文字并点「验证」，" "等待 %ds",
+        timeout_seconds,
+    )
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+    notified_at = 0.0
+    while asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(2)
+        if not await _is_security_verification_visible(page):
+            logger.info("EMS 安全验证已通过")
+            return True
+        now = asyncio.get_running_loop().time()
+        if now - notified_at >= 20:
+            notified_at = now
+            logger.warning("仍在等待 EMS 安全验证…（剩余 %ds）", int(deadline - now))
+    raise TimeoutError("EMS 安全验证超时（%ds），未在浏览器窗口中完成点字验证码" % timeout_seconds)
 
 
 async def _dismiss_ems_overlays(page: Page) -> None:  # pragma: no cover

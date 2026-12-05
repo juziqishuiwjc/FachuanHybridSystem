@@ -23,6 +23,22 @@ _MISSING_SENTINEL = _MissingSentinel()
 _DEFAULT_CACHE_TIMEOUT_SECONDS = 300
 
 
+def _decode_secret_value(value: str) -> str:
+    """敏感配置落库为 `enc:v1:` 密文，读出时统一解密。
+
+    按「值本身是否密文」判断，避免 `is_secret` 标记被误关后把密文当明文使用
+    （会把 `enc:v1:...` 当 API Key 发出去，表现为 401）。
+    """
+    if not value:
+        return value
+    from apps.core.security.secret_codec import SecretCodec
+
+    codec = SecretCodec()
+    if not codec.is_encrypted(value):
+        return value
+    return codec.decrypt(value)
+
+
 class SystemConfigService:
     """系统配置服务"""
 
@@ -158,13 +174,7 @@ class SystemConfigService:
             cache.set(cache_key, _MISSING_SENTINEL, timeout=self._cache_timeout)
             return default
 
-        value = config.value
-        if config.is_secret:
-            from apps.core.security.secret_codec import SecretCodec
-
-            codec = SecretCodec()
-            if codec.is_encrypted(value):
-                value = codec.decrypt(value)
+        value = _decode_secret_value(config.value)
         cache.set(cache_key, value, timeout=self._cache_timeout)
         return value
 
@@ -174,13 +184,7 @@ class SystemConfigService:
         config = await SystemConfig.objects.filter(key=key, is_active=True).afirst()
         if config is None:
             return default
-        value: str = config.value
-        if config.is_secret:
-            from apps.core.security.secret_codec import SecretCodec
-
-            codec = SecretCodec()
-            if codec.is_encrypted(value):
-                value = codec.decrypt(value)
+        value: str = _decode_secret_value(config.value)
         return value
 
     def warm_cache(self, keys: Iterable[str], timeout: int | None = _DEFAULT_CACHE_TIMEOUT_SECONDS) -> dict[str, str]:  # pragma: no cover
@@ -189,7 +193,8 @@ class SystemConfigService:
             return {}
 
         queryset = self._repository.get_by_keys(requested)
-        values: dict[str, str] = {str(cfg.key): str(cfg.value) for cfg in queryset}
+        # 密文配置必须解密后再入缓存，否则 get_value 命中缓存会把 enc:v1: 当明文返回
+        values: dict[str, str] = {str(cfg.key): _decode_secret_value(str(cfg.value)) for cfg in queryset}
 
         for key in requested:
             cache_key = f"system_config:{key}"

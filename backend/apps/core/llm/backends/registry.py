@@ -9,6 +9,8 @@ from .base import ILLMBackend
 _BACKEND_IMPORT_PATHS: dict[str, str] = {
     "ollama": "apps.core.llm.backends.ollama:OllamaBackend",
     "openai_compatible": "apps.core.llm.backends.openai_compatible:OpenAICompatibleBackend",
+    # 第二个 OpenAI 兼容槽位（MiniMax），复用同一实现但使用独立配置
+    "minimax": "apps.core.llm.backends.openai_compatible:OpenAICompatibleBackend",
 }
 
 

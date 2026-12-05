@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import re
 from pathlib import PurePosixPath
 from typing import ClassVar
 
@@ -214,14 +216,31 @@ class CaseFolderBinding(models.Model):
         end_len = max_length - start_len - 3
         return f"{path[:start_len]}...{path[-end_len:]}"
 
+    @staticmethod
+    def _normalize_path_for_platform(path: str) -> str:
+        """非 Windows 平台（Docker/Linux）把 Windows 盘符路径转为容器挂载路径。
+
+        例：D:\\iCloudDrive\\Desktop\\案件 -> /d/iCloudDrive/Desktop/案件
+        """
+        if not path or os.name == "nt":
+            return path
+        match = re.match(r"^([A-Za-z]):[\\/](.*)$", path)
+        if match:
+            drive = match.group(1).lower()
+            rest = match.group(2).replace("\\", "/")
+            return f"/{drive}/{rest}"
+        return path.replace("\\", "/")
+
     @property
     def resolved_folder_path(self) -> str:
         """解析后的绝对路径：优先合同路径+相对路径，降级到 folder_path."""
         if self.relative_path:
             contract_folder_path = self._get_contract_folder_path()
             if contract_folder_path:
-                return str(PurePosixPath(contract_folder_path) / self.relative_path)
-        return self.folder_path
+                return self._normalize_path_for_platform(
+                    str(PurePosixPath(contract_folder_path) / self.relative_path)
+                )
+        return self._normalize_path_for_platform(self.folder_path)
 
     def _get_contract_folder_path(self) -> str | None:
         """获取关联合同的文件夹路径."""

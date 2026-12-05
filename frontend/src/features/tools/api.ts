@@ -6,6 +6,12 @@ import { createFeatureApiClient } from '@/lib/api'
 
 // ==================== Express Query ====================
 
+export interface ExpressTrack {
+  time: string
+  context: string
+  location: string
+}
+
 export interface ExpressQueryTask {
   id: number
   title: string
@@ -13,8 +19,23 @@ export interface ExpressQueryTask {
   carrier_type: string
   tracking_number: string
   result_pdf: string | null
+  state_text: string
+  latest_time: string
+  latest_context: string
+  track_count: number
   created_at: string
   updated_at: string
+}
+
+export interface ExpressQueryTaskDetail extends ExpressQueryTask {
+  tracks: ExpressTrack[]
+}
+
+export interface ExpressQueryCreateInput {
+  tracking_number: string
+  /** 留空或 'auto' 时按单号格式自动识别承运商 */
+  carrier_type?: string | null
+  title?: string
 }
 
 const expressApi = createFeatureApiClient('express-query')
@@ -22,6 +43,10 @@ const expressApi = createFeatureApiClient('express-query')
 export const expressQueryApi = {
   list: (): Promise<ExpressQueryTask[]> =>
     expressApi.get('tasks').json<ExpressQueryTask[]>(),
+  detail: (id: number): Promise<ExpressQueryTaskDetail> =>
+    expressApi.get(`tasks/${id}`).json<ExpressQueryTaskDetail>(),
+  create: (body: ExpressQueryCreateInput): Promise<ExpressQueryTask> =>
+    expressApi.post('tasks', { json: body }).json<ExpressQueryTask>(),
 }
 
 // ==================== LPR ====================

@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from playwright.async_api import Page as AsyncPage
     from playwright.sync_api import BrowserContext, Page
 
+    from apps.core.protocols import ICaptchaService
+
 logger = logging.getLogger("apps.automation")
 
 
@@ -80,7 +82,9 @@ class BaseScraper:
         from apps.core.services.browser import anti_detection
 
         self.browser_service = ServiceLocator.get_browser_service()
-        self.captcha_service = ServiceLocator.get_captcha_service()
+        # 验证码服务实现位于私有插件 plugins/court_automation，未安装时为空。
+        # 延迟到真正使用验证码时再解析，避免不涉及验证码的下载链路（如一张网纯 API）整体失败。
+        self._captcha_service: ICaptchaService | None = None
         self.anti_detection = anti_detection
         self.validator = ServiceLocator.get_validator_service()
         self.security = ServiceLocator.get_security_service()
@@ -88,6 +92,15 @@ class BaseScraper:
         self.context: BrowserContext | AsyncBrowserContext | None = None
         self.page: Page | AsyncPage | None = None
         self.site_name: str | None = None  # 子类应设置网站名称
+
+    @property
+    def captcha_service(self) -> ICaptchaService:
+        """验证码服务（懒加载，插件缺失时仅在真正需要验证码的场景报错）"""
+        if self._captcha_service is None:
+            from apps.core.interfaces import ServiceLocator
+
+            self._captcha_service = ServiceLocator.get_captcha_service()
+        return self._captcha_service
 
     def execute(self) -> dict[str, Any]:  # pragma: no cover
         """

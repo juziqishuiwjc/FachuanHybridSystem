@@ -345,18 +345,14 @@ class TestEmsTryAgreementCheckbox:
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_text_strategy_success(self):
+    async def test_js_fallback_success(self):
         from apps.express_query.services.browser_query.ems_auth_handler import _ems_try_agreement_checkbox
 
         page = MagicMock()
         # XPath strategies fail
         page.locator.return_value = MagicMock(count=AsyncMock(return_value=0))
-
-        # Text strategy succeeds
-        text_loc = MagicMock()
-        text_loc.count = AsyncMock(return_value=1)
-        text_loc.first.click = AsyncMock()
-        page.get_by_text.return_value = text_loc
+        # 文案不再单独作为策略；JS 兜底命中即成功
+        page.evaluate = AsyncMock(return_value={"ok": True})
 
         result = await _ems_try_agreement_checkbox(page)
         assert result is True

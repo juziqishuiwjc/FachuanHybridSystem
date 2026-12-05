@@ -21,6 +21,15 @@ describe('expressQueryApi', () => {
     const result = await expressQueryApi.list()
     expect(result).toEqual(mockTasks)
   })
+
+  it('create posts tracking number', async () => {
+    const client = createFeatureApiClient('express-query') as unknown as { post: ReturnType<typeof vi.fn> }
+    const created = { id: 2, title: 'EMS-9841521162014', status: 'querying' }
+    client.post.mockReturnValue({ json: vi.fn().mockResolvedValue(created) })
+    const result = await expressQueryApi.create({ tracking_number: '9841521162014' })
+    expect(client.post).toHaveBeenCalledWith('tasks', { json: { tracking_number: '9841521162014' } })
+    expect(result).toEqual(created)
+  })
 })
 
 describe('lprApi_', () => {

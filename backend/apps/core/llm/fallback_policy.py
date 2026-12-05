@@ -62,8 +62,11 @@ def _raise_all_unavailable(
     attempts_detail = [(n, str(e)) for n, e in errors]
     if skipped:
         attempts_detail.extend([(n, reason) for n, reason in skipped])
+    # 把每个后端的失败原因带进 message，避免上层只看到「均不可用」而不知道是额度/鉴权问题
+    summary = "；".join(f"{name}: {detail}" for name, detail in attempts_detail[:3])
+    message = f"所有 LLM 后端均不可用（{summary}）" if summary else "所有 LLM 后端均不可用"
     raise LLMBackendUnavailableError(
-        message="所有 LLM 后端均不可用",
+        message=message,
         errors={"attempts": attempts_detail, "skipped": skipped or []},
     )
 

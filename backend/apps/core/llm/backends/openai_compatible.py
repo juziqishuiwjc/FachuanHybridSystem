@@ -29,6 +29,9 @@ class OpenAICompatibleBackend:
         self._base_url: str | None = None
         self._default_model: str | None = None
         self._timeout: int | None = None
+        # 该实例对应的配置前缀（openai_compatible / minimax），用于未显式传参时回落到对应配置
+        self._slot = config.name if config and config.name else self.BACKEND_NAME
+        self._backend_name = self._slot
 
     # ── 配置属性 ─────────────────────────────────────────────────────────────
 
@@ -37,6 +40,8 @@ class OpenAICompatibleBackend:
         if self._api_key is None:
             if self._config and self._config.api_key:
                 self._api_key = self._config.api_key
+            elif self._slot == "minimax":
+                self._api_key = LLMConfig.get_minimax_api_key()
             else:
                 self._api_key = LLMConfig.get_openai_compatible_api_key()
         return self._api_key
@@ -46,6 +51,8 @@ class OpenAICompatibleBackend:
         if self._base_url is None:
             if self._config and self._config.base_url:
                 self._base_url = self._config.base_url
+            elif self._slot == "minimax":
+                self._base_url = LLMConfig.get_minimax_base_url()
             else:
                 self._base_url = LLMConfig.get_openai_compatible_base_url()
         return self._base_url
@@ -55,6 +62,8 @@ class OpenAICompatibleBackend:
         if self._default_model is None:
             if self._config and self._config.default_model:
                 self._default_model = self._config.default_model
+            elif self._slot == "minimax":
+                self._default_model = LLMConfig.get_minimax_model()
             else:
                 self._default_model = LLMConfig.get_openai_compatible_model()
         return self._default_model
@@ -64,6 +73,8 @@ class OpenAICompatibleBackend:
         if self._timeout is None:
             if self._config and self._config.timeout:
                 self._timeout = self._config.timeout
+            elif self._slot == "minimax":
+                self._timeout = LLMConfig.get_minimax_timeout()
             else:
                 self._timeout = LLMConfig.get_openai_compatible_timeout()
         return self._timeout
@@ -105,8 +116,24 @@ class OpenAICompatibleBackend:
             if reasoning:
                 return str(reasoning)
         if isinstance(content, str):
-            return content
+            return self._strip_think_tags(content)
         return str(content)
+
+    @staticmethod
+    def _strip_think_tags(text: str) -> str:
+        """剥离推理模型残留在正文里的 <think>…</think> 思考过程。
+
+        MiniMax 等模型把思考过程直接拼在 content 中（含裸 <think> 与已闭合的
+        <think>…</think> 两种形态），若不剥离会污染文书/合同正文。
+        """
+        if not text or "<think>" not in text:
+            return text
+        import re
+
+        cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+        # 未闭合的思考块：截断到标签处
+        cleaned = cleaned.split("<think>")[0]
+        return cleaned.strip()
 
     def _resolve_embedding_model(self, model: str | None = None) -> str:
         if model and model.strip():
@@ -247,7 +274,7 @@ class OpenAICompatibleBackend:
             completion_tokens=usage.completion_tokens,
             total_tokens=usage.total_tokens,
             duration_ms=duration_ms,
-            backend=self.BACKEND_NAME,
+            backend=self._backend_name,
         )
 
     async def achat(
@@ -301,7 +328,7 @@ class OpenAICompatibleBackend:
             completion_tokens=usage.completion_tokens,
             total_tokens=usage.total_tokens,
             duration_ms=duration_ms,
-            backend=self.BACKEND_NAME,
+            backend=self._backend_name,
         )
 
     def stream(
@@ -335,11 +362,11 @@ class OpenAICompatibleBackend:
                     delta = getattr(choices[0], "delta", None)
                     content = getattr(delta, "content", "") if delta is not None else ""
                     if content:
-                        yield LLMStreamChunk(content=content, model=used_model, backend=self.BACKEND_NAME)
+                        yield LLMStreamChunk(content=content, model=used_model, backend=self._backend_name)
                 usage = getattr(chunk, "usage", None)
                 if usage is not None:
                     final_usage = self._extract_usage(usage)
-                    yield LLMStreamChunk(usage=final_usage, model=used_model, backend=self.BACKEND_NAME)
+                    yield LLMStreamChunk(usage=final_usage, model=used_model, backend=self._backend_name)
         except Exception as error:
             self._raise_mapped_error(error, request_timeout, self.base_url)
 
@@ -382,11 +409,11 @@ class OpenAICompatibleBackend:
                     delta = getattr(choices[0], "delta", None)
                     content = getattr(delta, "content", "") if delta is not None else ""
                     if content:
-                        yield LLMStreamChunk(content=content, model=used_model, backend=self.BACKEND_NAME)
+                        yield LLMStreamChunk(content=content, model=used_model, backend=self._backend_name)
                 usage = getattr(chunk, "usage", None)
                 if usage is not None:
                     final_usage = self._extract_usage(usage)
-                    yield LLMStreamChunk(usage=final_usage, model=used_model, backend=self.BACKEND_NAME)
+                    yield LLMStreamChunk(usage=final_usage, model=used_model, backend=self._backend_name)
         except Exception as error:
             base_url = (
                 self._config.base_url

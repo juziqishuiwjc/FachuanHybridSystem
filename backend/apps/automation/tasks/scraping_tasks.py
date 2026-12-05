@@ -121,6 +121,10 @@ def execute_scraper_task(task_id: int, **kwargs: Any) -> None:
     except Exception as e:
         logger.error("任务 %s 执行异常: %s", task_id, e, exc_info=True)
 
+        # 构造函数或执行早期抛错时 execute() 还没机会写入 error_message，
+        # 这里统一补记，避免任务反复重试却看不到原因。
+        task.error_message = str(e) or type(e).__name__
+
         if task.can_retry():
             task.retry_count += 1
             task.status = "pending"
@@ -149,6 +153,16 @@ def execute_scraper_task(task_id: int, **kwargs: Any) -> None:
                 task.retry_count,
                 task.max_retries,
                 next_run_time,
+            )
+        else:
+            # 重试次数耗尽：明确置为 failed，避免任务永久停在 pending、短信卡在 downloading。
+            task.status = "failed"
+            task.save()
+            logger.error(
+                "任务 %s 重试次数已耗尽（%s/%s），标记为 failed",
+                task_id,
+                task.retry_count,
+                task.max_retries,
             )
 
 

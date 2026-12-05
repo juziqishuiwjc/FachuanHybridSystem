@@ -18,6 +18,23 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("apps.core")
 
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+
+
+def _parse_cdp_url(cdp_url: str) -> tuple[str, int]:
+    """从 CDP URL 解析主机与端口。"""
+    from urllib.parse import urlparse
+
+    parsed = urlparse(cdp_url if "//" in cdp_url else f"http://{cdp_url}")
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme == "https" else 9222)
+    return host, port
+
+
+def _is_local_host(host: str) -> bool:
+    """判断 CDP 目标是否为本机（只有本机才能自动拉起 Chrome）。"""
+    return host.lower() in _LOCAL_HOSTS
+
 
 @asynccontextmanager
 async def connect_cdp_browser(  # pragma: no cover
@@ -39,15 +56,19 @@ async def connect_cdp_browser(  # pragma: no cover
     if not profile.cdp_url:
         raise ValueError("CDP 模式需要设置 profile.cdp_url")
 
-    # 从 cdp_url 中提取端口
-    import re
-    port_match = re.search(r":(\d+)$", profile.cdp_url)
-    port = int(port_match.group(1)) if port_match else 9222
+    host, port = _parse_cdp_url(profile.cdp_url)
 
     # 如果 CDP 端口未就绪，自动启动 Chrome
     from .chrome_process import is_cdp_ready, launch_chrome
+
     chrome_process = None
-    if not is_cdp_ready(port):
+    if not is_cdp_ready(port, host):
+        if not auto_launch:
+            raise RuntimeError(f"CDP 端点不可用: {profile.cdp_url}")
+        if not _is_local_host(host):
+            # 远程 CDP（如容器 → 宿主机 Chrome）无法在本地拉起 Chrome，
+            # 只能由使用方确保端点可达，否则直接失败而不是启动一个用不上的浏览器。
+            raise RuntimeError(f"CDP 端点不可用: {profile.cdp_url}（远程主机，需先启动目标 Chrome）")
         logger.info("CDP 端口 %d 未就绪，自动启动 Chrome...", port)
         chrome_process = launch_chrome(port=port)
 
@@ -85,6 +106,7 @@ async def connect_cdp_browser(  # pragma: no cover
         # 清理自动启动的 Chrome 进程
         if chrome_process is not None:
             from .chrome_process import kill_chrome
+
             kill_chrome(chrome_process)
         logger.debug("Playwright CDP 已断开")
 

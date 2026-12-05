@@ -17,12 +17,13 @@ RUN ln -snf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && echo "Asia/Shang
 # 替换为清华镜像源（解决国内网络问题，可通过 APT_MIRROR 参数覆盖）
 RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources
 
-# 基础工具 + 字体 + xvfb + OpenCV 依赖（CloakBrowser 系统依赖）
+# 基础工具 + 字体 + xvfb + OpenCV/WeasyPrint 系统依赖（CloakBrowser / docx→PDF）
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl ca-certificates \
-    fonts-liberation fonts-noto-color-emoji \
+    fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei \
     xvfb \
     libgl1 libglib2.0-0t64 \
+    libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b libcairo2 libgdk-pixbuf-2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 # 安装 uv（pip 方式，避免 astral.sh/ghcr.io 国内无法访问）
@@ -33,7 +34,12 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
 # 安装 CloakBrowser 浏览器二进制（替代 Playwright chromium，内置 C++ 级反检测）
-RUN uv run python -m cloakbrowser install
+# 仅「官网页面查询」模式需要（会打开 EMS/顺丰页面并人工扫码）。
+# 快递查询的接口模式（快递鸟/快递100）不需要它，而该二进制约 206MB、
+# 从 cloakbrowser.dev 下载在国内网络常失败，故默认跳过。
+# 需要页面模式时：docker compose build --build-arg INSTALL_CLOAKBROWSER=1
+ARG INSTALL_CLOAKBROWSER=0
+RUN if [ "$INSTALL_CLOAKBROWSER" = "1" ]; then uv run python -m cloakbrowser install; fi
 
 # 自动安装 Chromium 所需的系统库（libnspr4 等 NSS 套件）
 RUN uv run playwright install-deps chromium

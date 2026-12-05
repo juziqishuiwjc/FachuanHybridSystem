@@ -12,6 +12,7 @@ class LLMBackendRouter:
     DEFAULT_PRIORITIES: ClassVar = {
         "openai_compatible": 1,
         "ollama": 2,
+        "minimax": 3,
     }
 
     def __init__(self, *, backend_configs: dict[str, BackendConfig] | None = None) -> None:
@@ -40,7 +41,7 @@ class LLMBackendRouter:
         return backend
 
     def get_backends_by_priority(self, names: list[str] | None = None) -> list[tuple[str, ILLMBackend]]:
-        backend_names = names or ["openai_compatible", "ollama"]
+        backend_names = names or ["openai_compatible", "ollama", "minimax"]
 
         backends_with_priority: list[tuple[int, str]] = []
         for name in backend_names:

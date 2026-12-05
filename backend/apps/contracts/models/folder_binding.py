@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import re
 from typing import ClassVar
 
 from django.db import models
@@ -63,3 +65,19 @@ class ContractFolderBinding(models.Model):
 
     def __str__(self) -> str:
         return f"{self.contract.name} - {self.folder_path}"
+
+    @property
+    def resolved_folder_path(self) -> str:
+        """非 Windows 平台（Docker/Linux）把 Windows 盘符路径转为容器挂载路径。
+
+        例：D:\\iCloudDrive\\Desktop\\案件 -> /d/iCloudDrive/Desktop/案件
+        """
+        path = self.folder_path
+        if not path or os.name == "nt":
+            return path
+        match = re.match(r"^([A-Za-z]):[\\/](.*)$", path)
+        if match:
+            drive = match.group(1).lower()
+            rest = match.group(2).replace("\\", "/")
+            return f"/{drive}/{rest}"
+        return path.replace("\\", "/")

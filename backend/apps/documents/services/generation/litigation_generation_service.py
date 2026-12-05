@@ -239,6 +239,67 @@ class LitigationGenerationService:
         preview_result = DocxPreviewService().preview(template_path, context)
         return cast(dict[str, str], preview_result)
 
+    def generate_complaint_document_from_facts(
+        self,
+        *,
+        case_id: int,
+        case_data: dict[str, Any],
+        use_llm: bool = True,
+    ) -> tuple[str, bytes]:
+        """
+        按律师提供的案情生成可立案的起诉状 docx。
+
+        Args:
+            case_id: 案件 ID（当事人、审理机构、签名盖章等占位符取自该案件）
+            case_data: 必填 cause_of_action / plaintiff / defendant /
+                litigation_request / facts_and_reasons
+            use_llm: True = 交给 LLM 结构化润色；False = 原文照排（不调用 LLM，
+                用于额度不可用或律师希望完全保留自己措辞时）
+
+        Returns:
+            tuple[str, bytes]: (文件名, 文档字节流)
+
+        Raises:
+            ValidationException: 案情字段缺失或生成失败
+            NotFoundError: 案件不存在
+        """
+        required = ("cause_of_action", "plaintiff", "defendant", "litigation_request", "facts_and_reasons")
+        missing = [key for key in required if not str(case_data.get(key) or "").strip()]
+        if missing:
+            raise ValidationException(
+                message="案情字段缺失: %(f)s" % {"f": "、".join(missing)},
+                code="COMPLAINT_FACTS_INCOMPLETE",
+                errors={"missing": missing},
+            )
+
+        case_service = ServiceLocator.get_case_service()
+        case_dto = case_service.get_case_by_id_internal(case_id)
+        if not case_dto:
+            raise NotFoundError(message="案件不存在", code="CASE_NOT_FOUND", errors={"case_id": case_id})
+
+        if use_llm:
+            llm_result = self.generate_complaint(case_data)
+        else:
+            # 原文照排：律师已写好诉讼请求与事实理由，仅做模板排版，不改一个字
+            llm_result = ComplaintOutput(
+                title=f"{case_data['cause_of_action']}起诉状",
+                parties=[],
+                litigation_request=case_data["litigation_request"],
+                facts_and_reasons=case_data["facts_and_reasons"],
+                evidence=[],
+            )
+
+        context = self.context_builder.build_complaint_context(case_dto=case_dto, llm_result=llm_result)
+        # 模板「案由」占位符默认取数据库字段；以本次填写的案由为准，避免与提示词不一致
+        context["案由"] = case_data["cause_of_action"]
+
+        doc_bytes = self._render_template(self._complaint_template_path(), context)
+        filename = self._generate_filename(case_id, "complaint")
+        logger.info(
+            "起诉状生成完成(律师提供案情): case_id=%s, use_llm=%s, bytes=%s", case_id, use_llm, len(doc_bytes)
+        )
+        return filename, doc_bytes
+
     def _generate_filename(self, case_id: int, doc_type: str) -> str:
         """
         生成文件名

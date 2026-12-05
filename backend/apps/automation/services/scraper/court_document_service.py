@@ -64,8 +64,8 @@ class CourtDocumentService:
                 errors={"scraper_task_id": scraper_task_id},
             ) from e
 
-        # 验证必需字段
-        required_fields = ["c_sdbh", "c_stbh", "wjlj", "c_wsbh", "c_wsmc", "c_fybh", "c_fymc", "c_wjgs", "dt_cjsj"]
+        # 验证必需字段（dt_cjsj 非所有法院接口都会返回，缺失时回退为当前时间）
+        required_fields = ["c_sdbh", "c_stbh", "wjlj", "c_wsbh", "c_wsmc", "c_fybh", "c_fymc", "c_wjgs"]
 
         missing_fields = [field for field in required_fields if field not in api_data]
         if missing_fields:
@@ -78,7 +78,7 @@ class CourtDocumentService:
             )
 
         # 解析创建时间
-        dt_cjsj = api_data["dt_cjsj"]
+        dt_cjsj = api_data.get("dt_cjsj")
         if isinstance(dt_cjsj, str):
             try:
                 # 尝试解析 ISO 格式
@@ -87,6 +87,9 @@ class CourtDocumentService:
                 # 如果解析失败，使用当前时间
                 logger.warning(f"无法解析时间格式: {dt_cjsj}，使用当前时间")
                 dt_cjsj = timezone.now()
+        elif not isinstance(dt_cjsj, datetime):
+            logger.info("接口未返回 dt_cjsj，文书记录使用当前时间: c_wsbh=%s", api_data.get("c_wsbh"))
+            dt_cjsj = timezone.now()
 
         # 创建或获取文书记录（处理唯一约束冲突）
         try:

@@ -89,7 +89,13 @@ async def get_sms_detail(request: Any, sms_id: int) -> CourtSMSDetailOut:  # pra
 
     sms = await sync_to_async(service.get_sms_detail)(sms_id)
 
-    return CourtSMSDetailOut.from_model(sms)
+    # from_model 会做同步 ORM / 文件查询，必须留在同步线程里执行，
+    # 否则在 ASGI 异步上下文会触发 SynchronousOnlyOperation。
+    @sync_to_async
+    def _serialize() -> CourtSMSDetailOut:
+        return CourtSMSDetailOut.from_model(sms)
+
+    return await _serialize()
 
 
 @router.get("/court-sms", response=list[CourtSMSListOut])

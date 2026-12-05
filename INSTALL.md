@@ -121,6 +121,42 @@ docker compose up -d --build    # 更新后重建
 - `docker compose down` 不会删除数据
 - 如需清空：`docker compose down -v`
 
+### 1.3 快递查询（EMS / 顺丰）可选配置
+
+快递查询支持两种方式，`EXPRESS_QUERY_BACKEND=auto`（默认）会自动选择：
+
+**方式一（推荐）：官方查询接口**——纯 HTTP，输入单号即出结果，不需要登录或扫码。
+
+```bash
+# 二选一，注册后在 backend/.env 填密钥（都有免费额度）
+# 快递鸟 https://www.kdniao.com
+KDNIAO_EBUSINESS_ID=
+KDNIAO_API_KEY=
+# 快递100 开放平台 https://api.kuaidi100.com
+KUAIDI100_KEY=
+KUAIDI100_CUSTOMER=
+```
+
+查询结果会写入任务并在 `/admin/tools/courier-tracking` 页面显示，可下载轨迹 PDF。
+
+**方式二：官网页面查询**（项目原有实现）——打开 EMS / 顺丰官网自动填单，**必须人工扫码登录并完成点字验证**，因此浏览器窗口要显示在你的桌面上。Docker 部署时让容器接管宿主机 Chrome：
+
+```bash
+# 1) 在宿主机启动一个可被接管的 Chrome + 中继（幂等，登录态长期保留）
+python backend/scripts/start_express_cdp.py
+
+# 2) 把脚本打印的地址抄进 backend/.env
+#    EXPRESS_QUERY_CDP_URL=http://<宿主机局域网IP>:9223
+#    并设置 EXPRESS_QUERY_BACKEND=browser
+
+# 3) 重建并启动
+docker compose up -d
+```
+
+未配置 `EXPRESS_QUERY_CDP_URL` 时，容器内会用 Xvfb 拉起浏览器，但桌面看不到窗口，无法人工完成登录与验证。宿主机 IP 变化后需同步修改 `.env`。
+
+> 不要用来源不明的“免密钥公开查询接口”：这类接口常对未授权请求返回随机演示数据（用不存在的单号也能查到轨迹），不能作为证据使用。
+
 ## 2. 本地开发（macOS）
 
 推荐使用 Make 命令管理流程。

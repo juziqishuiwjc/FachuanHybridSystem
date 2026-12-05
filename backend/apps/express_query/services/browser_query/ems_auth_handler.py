@@ -114,7 +114,7 @@ async def wait_for_ems_login(  # pragma: no cover
 
 async def ems_handle_agreement_and_wait(
     context: BrowserContext, page: Page, timeout_seconds: int = 300
-) -> None:  # pragma: no cover
+) -> bool:  # pragma: no cover
     """
     EMS 完整登录流程：
     - 检测弹窗可见性
@@ -127,12 +127,16 @@ async def ems_handle_agreement_and_wait(
     logger.info("EMS agreement + login wait (timeout=%ds)", timeout_seconds)
     deadline = asyncio.get_running_loop().time() + timeout_seconds
 
-    for attempt in range(20):
-        # ---- 检测弹窗状态 ----
+    # 协议勾选框被协议链接的悬浮菜单覆盖，脚本点击经常落在别的元素上。
+    # 策略：脚本最多尝试 3 轮自动勾选；仍不成功就交给人工（用户只需在窗口里
+    # 勾一次，登录态会长期保留），不反复点击以免把已勾上的又点掉。
+    max_auto_attempts = 3
+    auto_attempts = 0
+
+    while asyncio.get_running_loop().time() < deadline:
         dialog_visible = await is_ems_dialog_visible(page)
 
-        # 检测二维码区域（说明可以扫码了）
-        has_qr: bool = False
+        has_qr = False
         try:
             qr_loc = page.locator("text=扫码登录")
             if await qr_loc.count() > 0 and await qr_loc.first.is_visible():
@@ -140,69 +144,58 @@ async def ems_handle_agreement_and_wait(
         except Exception:
             pass
 
-        # 检测待处理的 checkbox
-        has_checkbox: bool = False
-        try:
-            cb_loc = page.get_by_text("请阅读并同意", exact=False)
-            if await cb_loc.count() > 0 and await cb_loc.first.is_visible():
-                has_checkbox = True
-        except Exception:
-            pass
+        agreement_pending = await _ems_agreement_pending(page)
 
         logger.info(
-            "EMS login round %d: dialog=%s, qr=%s, checkbox=%s",
-            attempt + 1,
+            "EMS login: dialog=%s, qr=%s, agreement_pending=%s",
             dialog_visible,
             has_qr,
-            has_checkbox,
+            agreement_pending,
         )
 
-        # 二维码出现且无待处理 checkbox → 可以等扫码了
-        if has_qr and not has_checkbox:
-            logger.info("QR code visible, waiting for user scan...")
-            break  # 跳出协议循环，进入等待扫码阶段
-
-        # 弹窗不可见 → 尝试重新打开
+        # 弹窗不在：已登录，或本来就是可用的查询页
         if not dialog_visible:
+            body = ""
+            try:
+                body = (await page.locator("body").text_content()) or ""
+            except Exception:
+                pass
+            if any(kw in body for kw in ("退出", "我的EMS", "个人中心", "我的快递")):
+                logger.info("EMS already logged in")
+                return True
+            if "query_express_delivery" in page.url.lower() and any(
+                kw in body for kw in ("邮件号", "物流", "收件")
+            ):
+                logger.info("EMS 查询页可用（未登录也可查，仅轨迹条数可能不全）")
+                return True
             reclicked = await ems_click_login_button(page)
-            if reclicked:
-                await asyncio.sleep(1.5)
-            await asyncio.sleep(1)
+            logger.info("Login dialog not visible, re-open=%s", reclicked)
+            await asyncio.sleep(2)
             continue
 
-        # ---- 尝试点击协议 checkbox ----
-        cb_clicked = await _ems_try_agreement_checkbox(page)
+        # 二维码已显示且协议已勾选 → 等用户扫码
+        if has_qr and not agreement_pending:
+            logger.info("QR code ready, waiting for user scan...")
+            break
 
-        # 等待可能的协议页面弹出
+        # 协议已下移但需要人工确认，且不再尝试自动点击
+        if auto_attempts >= max_auto_attempts:
+            logger.warning(
+                "协议勾选框自动勾选未成功。请在浏览器窗口中手动勾选「登录即代表您已同意…」，再扫码登录（只需一次，登录态会保留）。"
+            )
+            break
+
+        auto_attempts += 1
+        clicked = await _ems_try_agreement_checkbox(page)
+        logger.info("Agreement auto-check attempt %d: clicked=%s", auto_attempts, clicked)
         await asyncio.sleep(1.5)
-
-        # 检测新标签页（排除当前 page）
-        new_tab = None
-        for p in context.pages:
-            if p is not page and not p.is_closed():
-                new_tab = p
-                break
-
-        if new_tab is not None:
-            logger.info("New agreement tab detected: %s", new_tab.url)
-            try:
-                await _ems_accept_agreement_on_page(new_tab)
-                if not new_tab.is_closed():
-                    await new_tab.close()
-                    logger.info("Agreement tab closed")
-                    await asyncio.sleep(1)
-            except Exception as e:
-                logger.info("Agreement tab handling failed: %s", e)
-
-        if cb_clicked or has_qr or not dialog_visible:
-            await asyncio.sleep(2)
-        else:
-            logger.info("No change detected, waiting...")
-            await asyncio.sleep(2)
 
     # ===== 等待用户扫码登录 =====
     remaining_secs = max(int(deadline - asyncio.get_running_loop().time()), 0)
-    logger.info("Waiting for QR code scan (max %ds)...", remaining_secs)
+    logger.warning(
+        "等待 EMS 登录完成（最多 %ds）：请在浏览器窗口中扫码；若弹窗提示同意协议，请手动勾选后扫码。",
+        remaining_secs,
+    )
 
     while asyncio.get_running_loop().time() < deadline:
         await asyncio.sleep(3)
@@ -220,17 +213,17 @@ async def ems_handle_agreement_and_wait(
         # 弹窗关闭 + 在查询页 + 有内容 → 登录成功
         if not still_dialog and on_query and ("邮件号" in body or "物流" in body or "收件" in body):
             logger.info("Login success (dialog closed, on query page)")
-            return
+            return True
 
         # 跳到 personal_center → 也算成功
         if "personal_center" in page.url.lower():
             logger.info("Login success (redirected to personal_center)")
-            return
+            return True
 
         # 有已登录标志且弹窗不在了
         if not still_dialog and has_logged_in_indicators:
             logger.info("Login success (logged-in indicators found)")
-            return
+            return True
 
         remaining_secs = max(int(deadline - asyncio.get_running_loop().time()), 0)
         logger.info("Waiting for scan... (%ds remaining)", remaining_secs)
@@ -344,9 +337,61 @@ async def _ems_open_last_agreement_and_accept(context: BrowserContext, page: Pag
     return accepted
 
 
+async def _ems_agreement_pending(page: Page) -> bool:  # pragma: no cover
+    """登录弹窗里是否还有「未勾选」的服务协议勾选框。
+
+    以真实 ``input[type=checkbox].checked`` 为准；页面没有可识别的
+    checkbox 时返回 False（交由二维码等待逻辑处理）。
+    """
+    try:
+        result = await page.evaluate("""() => {
+            const dialogs = Array.from(document.querySelectorAll('.el-dialog, [class*="dialog"]'));
+            const scope = dialogs.find((d) => {
+                const rect = d.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            }) || document.body;
+            const boxes = Array.from(scope.querySelectorAll('input[type="checkbox"]'));
+            if (boxes.length === 0) return null;
+            return boxes.some((box) => !box.checked);
+        }""")
+    except Exception:
+        return False
+    if result is None:
+        return False
+    return bool(result)
+
+
 async def _ems_try_agreement_checkbox(page: Page) -> bool:  # pragma: no cover
-    """尝试多种策略点击 EMS 协议 checkbox。返回是否点击成功。"""
-    # 策略A: XPath 点击 span
+    """尝试点击 EMS 协议 checkbox，返回是否成功把未勾选的框勾上。
+
+    EMS 用 Element Plus 的 checkbox：真实 input 不可见，点击文案会命中
+    《用户协议》链接（弹新标签页），必须点 ``span.el-checkbox__input``。
+    """
+    # 策略A: 精确点未勾选 label 内的可视方框（Element Plus 结构）
+    try:
+        result = await page.evaluate("""() => {
+            const labels = Array.from(document.querySelectorAll('label.el-checkbox'));
+            for (const label of labels) {
+                const box = label.querySelector('input[type="checkbox"]');
+                if (!box || box.checked) continue;
+                const text = String(label.innerText || label.textContent || '').trim();
+                if (!text.includes('同意') && !text.includes('协议')) continue;
+                const visual = label.querySelector('span.el-checkbox__input');
+                const target = visual instanceof HTMLElement ? visual : label;
+                target.click();
+                return { ok: true, text: text.slice(0, 40) };
+            }
+            return { ok: false };
+        }""")
+        if result.get("ok"):
+            logger.info("Agreement checked via Element Plus label: %s", result.get("text"))
+            await asyncio.sleep(0.8)
+            if not await _ems_agreement_pending(page):
+                return True
+    except Exception as e:
+        logger.info("Element Plus checkbox click failed: %s", e)
+
+    # 策略B: XPath 点击 span
     xpaths: list[str] = [
         "//label[contains(., '同意')]/span/span",
         "//label[contains(., '服务协议')]//span[@class]",
@@ -362,39 +407,23 @@ async def _ems_try_agreement_checkbox(page: Page) -> bool:  # pragma: no cover
         except Exception as e:
             logger.info("XPath failed: %s", e)
 
-    # 策略B: 文本定位整行
-    try:
-        text_loc = page.get_by_text("请阅读并同意", exact=False)
-        if await text_loc.count() > 0:
-            await text_loc.first.click(force=True, timeout=2000)
-            logger.info("Agreement clicked via text")
-            await asyncio.sleep(2)
-            return True
-    except Exception as e:
-        logger.info("Text click failed: %s", e)
-
-    # 策略C: JS 在弹窗内搜索
+    # 策略C: JS 在弹窗内搜索（排除链接，避免打开协议页）
     try:
         js_res = await page.evaluate("""() => {
             const dialogs = document.querySelectorAll('.el-dialog');
             for (const d of dialogs) {
                 if (d.getBoundingClientRect().width === 0) continue;
                 const candidates = Array.from(d.querySelectorAll(
-                    'label, span, div, [class*="check"], [class*="agree"]'
-                )).filter(el => {
+                    'label, span, [class*="check"]'
+                )).filter((el) => {
+                    if (el.tagName === 'A') return false;
                     const t = el.innerText || '';
                     return (t.includes('同意') || t.includes('协议'))
-                           && el.getBoundingClientRect().width > 0;
+                           && el.getBoundingClientRect().width > 0
+                           && el.getBoundingClientRect().width < 60;
                 });
                 if (candidates.length > 0) { candidates[0].click(); return { ok: true }; }
             }
-            const all = Array.from(document.querySelectorAll('*')).filter(el => {
-                const t = el.innerText || '';
-                return (t.includes('请阅读并同意') || t.includes('登录即代表'))
-                       && el.getBoundingClientRect().width > 0 && el.children.length < 5;
-            });
-            all.sort((a, b) => a.innerText.length - b.innerText.length);
-            if (all.length > 0) { all[0].click(); return { ok: true }; }
             return { ok: false };
         }""")
         if js_res.get("ok"):

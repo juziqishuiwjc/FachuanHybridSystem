@@ -57,14 +57,15 @@ class LLMConfig:
         "kimi26",
     ]
 
-    # 模型名 → 后端映射规则：含 ":" 的走 ollama，其余走 openai_compatible
+    # 模型名 → 后端映射规则：含 ":" 的走 ollama，"MiniMax" 前缀走 minimax，其余走 openai_compatible
     _MODEL_BACKEND_RULES: ClassVar[list[tuple[str, str]]] = [
         (":", "ollama"),
+        ("minimax", "minimax"),
     ]
 
     # 缓存 SystemConfigService 实例
     _config_service: SystemConfigService | None = None
-    _VALID_BACKENDS: ClassVar[set[str]] = {"ollama", "openai_compatible"}
+    _VALID_BACKENDS: ClassVar[set[str]] = {"ollama", "openai_compatible", "minimax"}
 
     @classmethod
     def _get_config_service(cls) -> SystemConfigService | None:
@@ -375,6 +376,65 @@ class LLMConfig:
         return cls.DEFAULT_OPENAI_COMPATIBLE_TIMEOUT
 
     # ============================================================
+    # MiniMax 后端配置（独立的 provider 槽位，与智谱并存）
+    # ============================================================
+
+    DEFAULT_MINIMAX_BASE_URL = "https://api.minimaxi.com/v1"
+    DEFAULT_MINIMAX_MODEL = "MiniMax-M3.1-Flash"
+    DEFAULT_MINIMAX_TIMEOUT = 120
+
+    @classmethod
+    def get_minimax_api_key(cls) -> str:
+        raw = cls._get_system_config("MINIMAX_API_KEY", "")
+        return cls._normalize_api_key(raw)
+
+    @classmethod
+    async def get_minimax_api_key_async(cls) -> str:
+        raw = await cls._get_system_config_async("MINIMAX_API_KEY", "")
+        return cls._normalize_api_key(raw)
+
+    @classmethod
+    def get_minimax_base_url(cls) -> str:
+        raw = cls._get_system_config("MINIMAX_BASE_URL", "")
+        if raw:
+            return cls._normalize_base_url(raw)
+        return cls.DEFAULT_MINIMAX_BASE_URL
+
+    @classmethod
+    async def get_minimax_base_url_async(cls) -> str:
+        raw = await cls._get_system_config_async("MINIMAX_BASE_URL", "")
+        if raw:
+            return cls._normalize_base_url(raw)
+        return cls.DEFAULT_MINIMAX_BASE_URL
+
+    @classmethod
+    def get_minimax_model(cls) -> str:
+        raw = cls._get_system_config("MINIMAX_DEFAULT_MODEL", "")
+        return (raw or "").strip() or cls.DEFAULT_MINIMAX_MODEL
+
+    @classmethod
+    async def get_minimax_model_async(cls) -> str:
+        raw = await cls._get_system_config_async("MINIMAX_DEFAULT_MODEL", "")
+        return (raw or "").strip() or cls.DEFAULT_MINIMAX_MODEL
+
+    @classmethod
+    def get_minimax_embedding_model(cls) -> str:
+        raw = cls._get_system_config("MINIMAX_EMBEDDING_MODEL", "")
+        if raw and raw.strip():
+            return raw.strip()
+        return cls.get_minimax_model()
+
+    @classmethod
+    def get_minimax_timeout(cls) -> int:
+        timeout_str = cls._get_system_config("MINIMAX_TIMEOUT", "")
+        if timeout_str:
+            try:
+                return int(timeout_str)
+            except (ValueError, TypeError):
+                return cls.DEFAULT_MINIMAX_TIMEOUT
+        return cls.DEFAULT_MINIMAX_TIMEOUT
+
+    # ============================================================
     # 后端选择
     # ============================================================
 
@@ -421,11 +481,11 @@ class LLMConfig:
         def priority_key(name: str) -> str:
             return f"LLM_BACKEND_{name.upper()}_PRIORITY"
 
-        default_priorities = {"ollama": 2, "openai_compatible": 1}
-        default_enabled = {"ollama": True, "openai_compatible": True}
+        default_priorities = {"ollama": 2, "openai_compatible": 1, "minimax": 3}
+        default_enabled = {"ollama": True, "openai_compatible": True, "minimax": True}
 
         configs: dict[str, BackendConfig] = {}
-        for name in ("ollama", "openai_compatible"):
+        for name in ("ollama", "openai_compatible", "minimax"):
             enabled_raw = cls._get_system_config(enabled_key(name), "")
             enabled = cls._parse_bool(enabled_raw, default_enabled[name])
 
@@ -433,6 +493,11 @@ class LLMConfig:
             if name == "openai_compatible" and not enabled and not enabled_raw:
                 base_url = cls._get_system_config("OPENAI_COMPATIBLE_BASE_URL", "")
                 if base_url:
+                    enabled = True
+
+            # minimax: 同理，配了 base_url 即视为启用
+            if name == "minimax" and not enabled and not enabled_raw:
+                if cls._get_system_config("MINIMAX_BASE_URL", ""):
                     enabled = True
 
             priority_raw = cls._get_system_config(priority_key(name), "")
@@ -447,6 +512,17 @@ class LLMConfig:
                     base_url=cls.get_ollama_base_url(),
                     timeout=cls.get_ollama_timeout(),
                     embedding_model=cls.get_ollama_embedding_model(),
+                )
+            elif name == "minimax":
+                configs[name] = BackendConfig(
+                    name=name,
+                    enabled=enabled,
+                    priority=priority,
+                    default_model=cls.get_minimax_model(),
+                    base_url=cls.get_minimax_base_url(),
+                    api_key=cls.get_minimax_api_key(),
+                    timeout=cls.get_minimax_timeout(),
+                    embedding_model=cls.get_minimax_embedding_model(),
                 )
             else:
                 configs[name] = BackendConfig(
@@ -478,8 +554,9 @@ class LLMConfig:
         """
         if not model:
             return cls.get_default_backend()
+        lowered = model.lower()
         for pattern, backend in cls._MODEL_BACKEND_RULES:
-            if pattern in model:
+            if pattern.lower() in lowered:
                 return backend
         return "openai_compatible"
 
@@ -528,6 +605,7 @@ class LLMConfig:
         for backend_name, default_model in [
             ("ollama", cls.get_ollama_model()),
             ("openai_compatible", cls.get_openai_compatible_model()),
+            ("minimax", cls.get_minimax_model()),
         ]:
             if default_model and default_model not in seen:
                 seen.add(default_model)
